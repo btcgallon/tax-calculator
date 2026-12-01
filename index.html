@@ -149,6 +149,15 @@
     border-radius:8px;padding:5px 12px;cursor:pointer;transition:.15s;white-space:nowrap;
   }
   .privacy-bar button:hover{border-color:var(--gold);color:var(--gold);}
+
+  .want-result{background:#f4f8f6;border:1px solid #d5e6df;border-radius:11px;padding:12px 14px;margin-top:12px;}
+  .want-result .wr-head{font-size:13px;color:var(--muted);margin-bottom:8px;}
+  .want-result .wr-head b{font-size:17px;color:var(--accent-deep);font-variant-numeric:tabular-nums;}
+  .want-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;}
+  .want-grid div{display:flex;flex-direction:column;gap:1px;}
+  .want-grid span{font-size:11.5px;color:var(--muted);}
+  .want-grid b{font-size:15px;font-variant-numeric:tabular-nums;letter-spacing:-.2px;}
+  .wr-warn{margin-top:9px;font-size:12px;line-height:1.55;color:#8a3f20;background:#fbf0e9;border-radius:8px;padding:7px 10px;}
 </style>
 </head>
 <body>
@@ -363,7 +372,16 @@
             <input type="number" id="pensionPaid" class="w-md" step="500" value="0"><span class="unit">元（今年已缴）</span>
           </div>
         </div>
-        <p class="note">每年上限 12000 元。已缴部分会自动计入扣除，本页只测算「还能再缴多少」。</p>
+        <p class="note">每年上限 12000 元。已缴部分会自动计入扣除。</p>
+
+        <div class="row" style="margin-top:11px">
+          <label>想再缴多少</label>
+          <div class="fields">
+            <input type="number" id="pensionWant" class="w-md" step="500" value="0">
+            <span class="unit">元（自己填）</span>
+          </div>
+        </div>
+        <p class="note" id="wantHint">填一个数，立刻算你能少缴多少税（每年最多 12000 元）。</p>
 
         <div class="row" style="margin-top:11px">
           <label>年金 / 商业健康险</label>
@@ -548,6 +566,7 @@ function gather(){
 
   // 其他扣除
   const pensionPaid = clamp(numv('pensionPaid'), 0, 12000);
+  const pensionWant = Math.max(0, numv('pensionWant'));
   const annuity = Math.max(0, numv('annuity'));
   const otherDed = pensionPaid + annuity;
 
@@ -563,7 +582,7 @@ function gather(){
     bonusMode: strv('bonusMode'),
     specialAnnual, monthlySpecial, eduAnnual, medicalDed,
     elderlyMonthly, housingMonthly, childCount, infantCount, share,
-    otherDed, pensionPaid, annuity, otherIncome,
+    otherDed, pensionPaid, pensionWant, annuity, otherIncome,
     prepaid: Math.max(0, numv('prepaid')),
     housing, edu
   };
@@ -661,6 +680,38 @@ function render(){
   const taxWithFull = remaining > 0 ? totalTax(monthlyGross, ctx, remaining) : baseTax;
   const savingFull = remaining > 0 ? baseTax.tax - taxWithFull.tax : 0;
 
+  // 自定义缴费测算
+  const wantRaw = Math.max(0, ctx.pensionWant);
+  const allowedAdd = Math.max(0, 12000 - ctx.pensionPaid);
+  const wantUse = Math.min(wantRaw, allowedAdd);
+  let wantWarn = '';
+  if(wantRaw > 12000){
+    wantWarn = '个人养老金每年最多扣除 12000 元'
+      + (ctx.pensionPaid > 0 ? `，你今年已缴 ${money(ctx.pensionPaid)}，剩余额度只有 ${money(allowedAdd)} 元` : '')
+      + '，超出部分不能扣除，已按额度上限计算。';
+  }else if(wantRaw > allowedAdd){
+    wantWarn = `你今年已缴 ${money(ctx.pensionPaid)}，剩余额度只有 ${money(allowedAdd)} 元，超出部分不能扣除。`;
+  }
+  const wantTax = totalTax(monthlyGross, ctx, wantUse);
+  const wantSave = baseTax.tax - wantTax.tax;
+  const wantCost = wantUse * 0.03;
+  const wantNet = wantSave - wantCost;
+
+  // 输入框旁的即时提示
+  const hintEl = $('wantHint');
+  if(hintEl){
+    if(wantRaw <= 0){
+      hintEl.textContent = '填一个数，立刻算你能少缴多少税（每年最多 12000 元）。';
+      hintEl.style.color = '';
+    }else if(wantWarn){
+      hintEl.textContent = wantWarn;
+      hintEl.style.color = 'var(--warn)';
+    }else{
+      hintEl.innerHTML = `缴 ${money(wantUse)}，可少缴个税 <b>${money(wantSave)}</b>，扣掉领取时 3% 后净省 <b>${money(wantNet)}</b>。`;
+      hintEl.style.color = '';
+    }
+  }
+
   // ---- 结果 HTML ----
   let html = '';
 
@@ -744,6 +795,17 @@ function render(){
       : `月均到手按 12 个月折算。注意公积金个人部分 ${money(perMonthFund)} 仍在你自己账户里，实际可支配会比「到手」高一些。`}</p>
   </div>`;
 
+  const wantBlock = wantRaw > 0 ? `
+    <div class="want-result">
+      <div class="wr-head">你计划缴 <b>${money(wantUse)}</b>${wantRaw > wantUse ? ' <span style="font-size:12px;color:var(--muted)">（按可用额度计）</span>' : ''}</div>
+      <div class="want-grid">
+        <div><span>少缴个税</span><b>${money(wantSave)}</b></div>
+        <div><span>领取时 3%</span><b>${money(wantCost)}</b></div>
+        <div><span>净收益</span><b>${money(wantNet)}</b></div>
+      </div>
+      ${wantWarn ? `<div class="wr-warn">${wantWarn}</div>` : ''}
+    </div>` : '';
+
   // 5) 个人养老金测算表
   const rows = [];
   const step = 3000;
@@ -775,6 +837,7 @@ function render(){
       ${tableRows}
     </table>
     <p class="note">*净收益 = 少缴的个税 − 领取时按 3% 单独计税的成本（未计投资收益和时间价值）。缴费可在税前扣除，上限 12000 元/年。</p>
+    ${wantBlock}
     <div class="verdict ${worthIt?'good':'warn'}">
       <span class="ico">${worthIt?'✓':'!'}</span>
       <span>${verdictText(remaining, savingFull, displayTaxable, bracket.rate)}</span>
